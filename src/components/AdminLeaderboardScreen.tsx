@@ -157,6 +157,15 @@ export function AdminLeaderboardScreen({
     };
   }, [adminPin, fetchSnapshot, onVotingStatusChanged]);
 
+  // Fallback polling when SSE stream is disconnected (e.g. serverless timeouts)
+  useEffect(() => {
+    if (!adminPin || streamConnected) return;
+    const timer = setInterval(() => {
+      fetchSnapshot(false);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [adminPin, streamConnected, fetchSnapshot]);
+
   async function handleToggleCloseVoting() {
     if (!adminPin || !snapshot || togglingVoting) return;
     const nextClosed = !snapshot.votingClosed;
