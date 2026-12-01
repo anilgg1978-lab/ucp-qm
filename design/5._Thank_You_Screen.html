@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_blank" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{width:100vw;margin:0;padding:0;}body{overscroll-behavior:none;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { "border-hairline": "#E5E5EA", "tertiary-fixed-dim": "#ffb693", "on-primary": "#ffffff", "on-surface": "#1a1b1f", "surface-dim": "#dad9df", "on-secondary": "#ffffff", "secondary-container": "#e2dfe1", "on-secondary-fixed": "#1b1b1d", "primary-fixed-dim": "#abc7ff", "primary": "#0059b5", "on-error": "#ffffff", "background": "#faf8fe", "on-primary-container": "#fcfbff", "surface-subtle": "#F5F5F7", "action-active": "#0062C4", "outline-variant": "#c1c6d6", "on-primary-fixed-variant": "#00458f", "primary-container": "#0071e3", "secondary": "#5f5e60", "surface-variant": "#e3e2e7", "on-tertiary-fixed": "#341000", "surface-container": "#eeedf3", "primary-fixed": "#d7e2ff", "inverse-on-surface": "#f1f0f5", "surface-bright": "#faf8fe", "on-surface-variant": "#414753", "on-error-container": "#93000a", "on-secondary-fixed-variant": "#474649", "surface-tint": "#005cbb", "secondary-fixed-dim": "#c8c6c8", "action-hover": "#0077ED", "surface-container-lowest": "#ffffff", "surface": "#faf8fe", "surface-container-high": "#e9e7ed", "on-tertiary": "#ffffff", "on-tertiary-fixed-variant": "#7a3000", "text-primary": "#1D1D1F", "secondary-fixed": "#e4e2e4", "on-secondary-container": "#636264", "surface-container-low": "#f4f3f8", "tertiary": "#9b3f00", "on-primary-fixed": "#001b3f", "tertiary-container": "#c25100", "error-container": "#ffdad6", "error": "#ba1a1a", "tertiary-fixed": "#ffdbcb", "on-background": "#1a1b1f", "on-tertiary-container": "#fffaf9", "text-tertiary": "#86868B", "surface-canvas": "#FFFFFF", "inverse-surface": "#2f3034", "outline": "#717785", "text-secondary": "#6E6E73", "surface-container-highest": "#e3e2e7", "inverse-primary": "#abc7ff" }, borderRadius: { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, spacing: { "space-sm": "0.5rem", "margin-tablet": "2rem", "gutter": "1rem", "space-lg": "1.5rem", "space-xs": "0.25rem", "margin": "1.25rem", "margin-mobile": "1rem", "space-md": "1rem", "space-xl": "2.5rem" }, fontFamily: { "headline-md": ["Inter"], "display-hero-mobile": ["Inter"], "label-md": ["Inter"], "label-sm": ["Inter"], "headline-lg": ["Inter"], "body-md": ["Inter"], "body-lg": ["Inter"], "headline-sm": ["Inter"], "display-hero": ["Inter"], "voting-numeric": ["Inter"] }, fontSize: { "headline-md": ["22px", { lineHeight: "28px", letterSpacing: "-0.015em", fontWeight: "600" }], "display-hero-mobile": ["32px", { lineHeight: "36px", letterSpacing: "-0.025em", fontWeight: "700" }], "label-md": ["13px", { lineHeight: "18px", letterSpacing: "0.01em", fontWeight: "500" }], "label-sm": ["11px", { lineHeight: "14px", letterSpacing: "0.04em", fontWeight: "600" }], "headline-lg": ["28px", { lineHeight: "34px", letterSpacing: "-0.02em", fontWeight: "600" }], "body-md": ["15px", { lineHeight: "20px", letterSpacing: "-0.005em", fontWeight: "400" }], "body-lg": ["17px", { lineHeight: "24px", letterSpacing: "-0.01em", fontWeight: "400" }], "headline-sm": ["17px", { lineHeight: "22px", letterSpacing: "-0.01em", fontWeight: "600" }], "display-hero": ["44px", { lineHeight: "48px", letterSpacing: "-0.03em", fontWeight: "700" }], "voting-numeric": ["36px", { lineHeight: "40px", letterSpacing: "-0.03em", fontWeight: "600" }] } } } };</script><style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head><body class="bg-surface-subtle font-body-md text-text-primary min-h-screen pt-safe pb-safe flex flex-col selection:bg-primary-container selection:text-on-primary"><main class="flex-1 flex flex-col relative w-full bg-surface-subtle"><div class="flex flex-col w-full px-margin-mobile pb-space-xl items-center justify-between min-h-[calc(100vh-64px)] max-w-md mx-auto relative overflow-hidden select-none">
+<!-- Subtle Confetti/Sparkle Canvas Layer for Moment of Delight -->
+<canvas class="pointer-events-none absolute inset-0 w-full h-full z-0 opacity-80" id="delight-canvas"></canvas>
+<!-- Top Spacing Anchor & Ambient Aura -->
+<div class="w-full flex flex-col items-center pt-space-lg relative z-10">
+<div class="absolute -top-10 w-48 h-48 bg-primary-container/10 rounded-full blur-3xl pointer-events-none"></div>
+<!-- Animated Badge Status Container -->
+<div class="relative flex items-center justify-center my-space-md">
+<!-- Outer Soft Glow Pulse -->
+<div class="absolute w-24 h-24 rounded-full bg-primary-fixed animate-ping opacity-25"></div>
+<!-- Primary Emblem Circle -->
+<div class="relative w-20 h-20 rounded-full bg-primary-container text-on-primary flex items-center justify-center shadow-lg shadow-primary-container/20 transition-transform active:scale-95 duration-300">
+<span class="material-symbols-outlined text-4xl select-none" style="font-variation-settings: 'FILL' 1, 'wght' 700;">check</span>
+</div>
+</div>
+<!-- Core Typography -->
+<div class="text-center px-space-sm mt-space-xs">
+<h1 class="font-display-hero-mobile text-display-hero-mobile text-text-primary tracking-tight">
+        Thank you for voting!
+      </h1>
+<p class="font-body-md text-text-secondary mt-space-xs max-w-xs mx-auto">
+        Your selection has been securely encrypted and synchronized with the official audit ledger.
+      </p>
+</div>
+<!-- Receipt / Confirmation Voucher Card (Tonal Layering, Zero Raw Borders) -->
+<div class="w-full mt-space-lg bg-surface-container-lowest rounded-2xl p-space-lg shadow-sm relative overflow-hidden transition-all duration-300 hover:shadow-md">
+<!-- Watermark Seal Overlay -->
+<div class="absolute -right-6 -bottom-6 w-28 h-28 bg-surface-subtle rounded-full flex items-center justify-center opacity-40 pointer-events-none">
+<span class="material-symbols-outlined text-6xl text-text-tertiary">verified</span>
+</div>
+<!-- Header Label & Token Badge -->
+<div class="flex items-center justify-between pb-space-sm">
+<span class="font-label-sm text-text-tertiary uppercase tracking-wider">Official Ballot Receipt</span>
+<span class="font-label-sm text-primary bg-primary-fixed/50 px-2 py-0.5 rounded-full font-semibold">Verified</span>
+</div>
+<!-- Selected Poster Spotlight -->
+<div class="my-space-sm">
+<span class="font-label-md text-text-secondary block">Your Selection</span>
+<div class="flex items-baseline gap-1.5 mt-0.5">
+<span class="font-headline-md text-text-primary">Poster</span>
+<span class="font-voting-numeric text-voting-numeric text-primary-container font-bold tracking-tight">#42</span>
+</div>
+</div>
+<!-- Details Grid -->
+<div class="mt-space-md pt-space-sm space-y-2 bg-surface-subtle/60 rounded-xl p-space-sm">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-text-secondary flex items-center gap-1.5">
+<span class="material-symbols-outlined text-sm text-text-tertiary">schedule</span>
+            Timestamp
+          </span>
+<span class="font-label-md text-text-primary font-medium">Nov 14, 2025 · 2:15 PM</span>
+</div>
+<div class="flex items-center justify-between">
+<span class="font-label-md text-text-secondary flex items-center gap-1.5">
+<span class="material-symbols-outlined text-sm text-text-tertiary">tag</span>
+            Receipt ID
+          </span>
+<button class="font-label-md text-text-primary font-semibold flex items-center gap-1 active:opacity-70 transition-opacity" id="token-copy-btn" title="Tap to copy">
+<span id="token-text">#QM-99214</span>
+<span class="material-symbols-outlined text-xs text-text-tertiary" id="token-icon">content_copy</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Gala Announcement Capsule Callout -->
+<div class="w-full mt-space-md bg-secondary-container/30 rounded-xl p-space-md flex items-start gap-3">
+<div class="w-8 h-8 rounded-full bg-surface-container-lowest flex-shrink-0 flex items-center justify-center text-primary-container shadow-xs">
+<span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">celebration</span>
+</div>
+<div class="min-w-0">
+<h4 class="font-headline-sm text-text-primary text-sm leading-snug">Results Reveal</h4>
+<p class="font-label-md text-text-secondary mt-0.5">
+          Winners will be announced live at the Quality Gala on Friday, 7:00 PM.
+        </p>
+</div>
+</div>
+</div>
+<!-- Bottom Ergonomic Action Area -->
+<div class="w-full pt-space-lg pb-space-sm relative z-10 flex flex-col gap-space-xs">
+<button class="w-full h-[50px] bg-primary-container text-on-primary font-headline-sm rounded-xl flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98]" id="done-action-btn">
+<span>Done</span>
+<span class="material-symbols-outlined text-base">arrow_forward</span>
+</button>
+<p class="text-center font-label-sm text-text-tertiary pt-1">
+      Tap to return to showcase directory
+    </p>
+</div>
+</div>
+<script>
+  (() => {
+    // Elegant Micro-Confetti burst on entry
+    const canvas = document.getElementById('delight-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    let width = canvas.width = canvas.parentElement.offsetWidth;
+    let height = canvas.height = canvas.parentElement.offsetHeight;
+
+    window.addEventListener('resize', () => {
+      if (canvas && canvas.parentElement) {
+        width = canvas.width = canvas.parentElement.offsetWidth;
+        height = canvas.height = canvas.parentElement.offsetHeight;
+      }
+    });
+
+    const colors = ['#0071E3', '#418BFF', '#ABC7FF', '#D7E2FF', '#5F5E60'];
+    const particles = [];
+    const particleCount = 42;
+
+    for (let i = 0; i < particleCount; i++) {
+      particles.push({
+        x: width / 2 + (Math.random() - 0.5) * 80,
+        y: 110 + (Math.random() - 0.5) * 40,
+        vx: (Math.random() - 0.5) * 6,
+        vy: (Math.random() * -6) - 2,
+        size: Math.random() * 5 + 3,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        rotation: Math.random() * 360,
+        rotSpeed: (Math.random() - 0.5) * 8,
+        opacity: 1,
+        life: 1
+      });
+    }
+
+    let animationFrame;
+    function render() {
+      ctx.clearRect(0, 0, width, height);
+      let aliveCount = 0;
+
+      for (let p of particles) {
+        if (p.life > 0) {
+          aliveCount++;
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += 0.15; // Gravity
+          p.vx *= 0.98;
+          p.rotation += p.rotSpeed;
+          p.life -= 0.012;
+          p.opacity = Math.max(0, p.life);
+
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate((p.rotation * Math.PI) / 180);
+          ctx.fillStyle = p.color;
+          ctx.globalAlpha = p.opacity;
+          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.7);
+          ctx.restore();
+        }
+      }
+
+      if (aliveCount > 0) {
+        animationFrame = requestAnimationFrame(render);
+      }
+    }
+    render();
+
+    // Copy Token Micro-Interaction
+    const copyBtn = document.getElementById('token-copy-btn');
+    const tokenText = document.getElementById('token-text');
+    const tokenIcon = document.getElementById('token-icon');
+
+    if (copyBtn && tokenText && tokenIcon) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(tokenText.textContent.trim());
+          const originalText = tokenText.textContent;
+          tokenText.textContent = 'Copied!';
+          tokenIcon.textContent = 'done';
+          tokenIcon.classList.add('text-primary');
+          setTimeout(() => {
+            tokenText.textContent = originalText;
+            tokenIcon.textContent = 'content_copy';
+            tokenIcon.classList.remove('text-primary');
+          }, 1800);
+        } catch (e) {
+          // Fallback visual feedback
+          tokenIcon.textContent = 'done';
+          setTimeout(() => { tokenIcon.textContent = 'content_copy'; }, 1500);
+        }
+      });
+    }
+
+    // Done Button Navigation Feedback
+    const doneBtn = document.getElementById('done-action-btn');
+    if (doneBtn) {
+      doneBtn.addEventListener('click', () => {
+        doneBtn.innerHTML = `
+          <span class="material-symbols-outlined animate-spin text-base">progress_activity</span>
+          <span>Redirecting...</span>
+        `;
+        setTimeout(() => {
+          // Standard dismissal or transition trigger
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }, 500);
+      });
+    }
+  })();
+</script></main></body></html>

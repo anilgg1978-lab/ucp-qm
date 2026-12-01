@@ -1,0 +1,6 @@
+{
+  "name": "Quality Month 2025 — Poster Voting",
+  "description": "Internal company Quality Month 2025 poster exhibition voting portal with employee verification, ballot receipts, and live organizer leaderboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
