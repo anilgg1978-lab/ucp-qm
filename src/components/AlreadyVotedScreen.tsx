@@ -1,13 +1,15 @@
 import { Calendar, CheckCircle2, ShieldCheck } from 'lucide-react';
-import type { VoteRecord } from '../types';
+import type { DuplicateReason, VoteRecord } from '../types';
 
 interface AlreadyVotedScreenProps {
   record: VoteRecord;
+  duplicateReason?: DuplicateReason;
   onBackToWelcome: () => void;
 }
 
 export function AlreadyVotedScreen({
   record,
+  duplicateReason = 'both',
   onBackToWelcome,
 }: AlreadyVotedScreenProps) {
   const submittedDate = new Intl.DateTimeFormat('en-US', {
@@ -17,6 +19,13 @@ export function AlreadyVotedScreen({
     hour: 'numeric',
     minute: '2-digit',
   }).format(new Date(record.timestamp));
+
+  const reasonCopy =
+    duplicateReason === 'name'
+      ? 'This Full Name has already been used to vote. Repeated names cannot submit another ballot.'
+      : duplicateReason === 'employeeId'
+        ? 'This Employee ID has already been used to vote. Repeated Employee IDs cannot submit another ballot.'
+        : 'This Employee ID and Full Name have already been used to vote. Each employee may submit only one ballot.';
 
   return (
     <div className="w-full max-w-xl mx-auto px-4 sm:px-6 pt-8 pb-16">
@@ -30,7 +39,7 @@ export function AlreadyVotedScreen({
         </h1>
 
         <p className="text-[15px] leading-[22px] text-[#6E6E73] mt-2 max-w-md">
-          Each employee may submit one ballot. A vote is already recorded for{' '}
+          {reasonCopy} A vote is already recorded for{' '}
           <span className="font-semibold text-[#1D1D1F]">{record.name}</span> (
           <span className="font-mono text-[13px] text-[#1D1D1F]">{record.employeeId}</span>).
         </p>

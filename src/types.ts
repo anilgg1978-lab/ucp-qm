@@ -10,6 +10,8 @@ export interface EmployeeSession {
   name: string;
 }
 
+export type DuplicateReason = 'employeeId' | 'name' | 'both';
+
 export interface VoteRecord {
   employeeId: string;
   name: string;

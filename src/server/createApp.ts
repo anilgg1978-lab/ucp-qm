@@ -5,6 +5,7 @@ import path from 'path';
 import { ADMIN_PIN, ESTIMATED_EMPLOYEES, TOTAL_POSTERS } from '../config.ts';
 import type {
   AdminSnapshot,
+  DuplicateReason,
   PodiumCardData,
   PosterStanding,
   VoteRecord,
@@ -67,7 +68,44 @@ const store: StoreData = loadStore();
 const sseClients = new Set<express.Response>();
 
 function normalizeEmployeeId(raw: string): string {
-  return raw.trim().toUpperCase();
+  return raw.trim().replace(/\s+/g, ' ').toUpperCase();
+}
+
+function normalizeName(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function findDuplicateVote(
+  normalizedId: string,
+  normalizedName: string,
+): { vote: VoteRecord; duplicateField: DuplicateReason; message: string } | null {
+  const byId = normalizedId ? store.votes[normalizedId] : undefined;
+  const byName = normalizedName
+    ? Object.values(store.votes).find((v) => normalizeName(v.name) === normalizedName)
+    : undefined;
+
+  if (byId && byName) {
+    return {
+      vote: byId,
+      duplicateField: 'both',
+      message: 'A vote has already been submitted with this Employee ID and Full Name.',
+    };
+  }
+  if (byId) {
+    return {
+      vote: byId,
+      duplicateField: 'employeeId',
+      message: 'This Employee ID has already been used to vote.',
+    };
+  }
+  if (byName) {
+    return {
+      vote: byName,
+      duplicateField: 'name',
+      message: 'A vote has already been submitted under this Full Name.',
+    };
+  }
+  return null;
 }
 
 function ordinalLabel(rank: number): string {
@@ -242,18 +280,53 @@ export function createApiApp(): express.Express {
     });
   });
 
+  app.post('/api/votes/check', (req, res) => {
+    const { employeeId, name } = req.body as { employeeId?: string; name?: string };
+    const normalizedId = typeof employeeId === 'string' ? normalizeEmployeeId(employeeId) : '';
+    const trimmedName = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+
+    if (!normalizedId || normalizedId.length > 64) {
+      res.status(400).json({ error: 'Please enter a valid Employee ID.' });
+      return;
+    }
+    if (!trimmedName || trimmedName.length < 2 || trimmedName.length > 120) {
+      res.status(400).json({ error: 'Please enter your Full Name.' });
+      return;
+    }
+
+    const duplicate = findDuplicateVote(normalizedId, normalizeName(trimmedName));
+    if (duplicate) {
+      res.json({
+        alreadyVoted: true,
+        duplicateField: duplicate.duplicateField,
+        vote: duplicate.vote,
+        message: duplicate.message,
+        votingClosed: store.votingClosed,
+      });
+      return;
+    }
+
+    res.json({
+      alreadyVoted: false,
+      votingClosed: store.votingClosed,
+    });
+  });
+
   app.get('/api/votes/check/:employeeId', (req, res) => {
     const normalizedId = normalizeEmployeeId(req.params.employeeId || '');
+    const queryName = typeof req.query.name === 'string' ? normalizeName(req.query.name) : '';
     if (!normalizedId || normalizedId.length > 64) {
       res.status(400).json({ error: 'Please enter a valid Employee ID.' });
       return;
     }
 
-    const existing = store.votes[normalizedId];
-    if (existing) {
+    const duplicate = findDuplicateVote(normalizedId, queryName);
+    if (duplicate) {
       res.json({
         alreadyVoted: true,
-        vote: existing,
+        duplicateField: duplicate.duplicateField,
+        vote: duplicate.vote,
+        message: duplicate.message,
         votingClosed: store.votingClosed,
       });
       return;
@@ -281,7 +354,7 @@ export function createApiApp(): express.Express {
     };
 
     const normalizedId = typeof employeeId === 'string' ? normalizeEmployeeId(employeeId) : '';
-    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    const trimmedName = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
 
     if (!normalizedId || normalizedId.length > 64) {
       res.status(400).json({ error: 'Employee ID is required.' });
@@ -305,12 +378,13 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const existing = store.votes[normalizedId];
-    if (existing) {
+    const duplicate = findDuplicateVote(normalizedId, normalizeName(trimmedName));
+    if (duplicate) {
       res.status(409).json({
         alreadyVoted: true,
-        vote: existing,
-        error: 'You have already voted.',
+        duplicateField: duplicate.duplicateField,
+        vote: duplicate.vote,
+        error: duplicate.message,
       });
       return;
     }

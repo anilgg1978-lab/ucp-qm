@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { AlertCircle, ArrowRight, IdCard, Loader2, ShieldCheck, User, X } from 'lucide-react';
-import type { EmployeeSession, VoteRecord } from '../types';
+import type { DuplicateReason, EmployeeSession, VoteRecord } from '../types';
 
 interface EmployeeDetailsScreenProps {
   initialEmployee?: EmployeeSession | null;
   onVerified: (employee: EmployeeSession) => void;
-  onAlreadyVoted: (record: VoteRecord) => void;
+  onAlreadyVoted: (record: VoteRecord, reason?: DuplicateReason) => void;
   onVotingClosed: () => void;
 }
 
@@ -51,19 +51,24 @@ export function EmployeeDetailsScreen({
     setSubmitting(true);
 
     try {
-      const response = await fetch(
-        `/api/votes/check/${encodeURIComponent(normalizedId)}`,
-      );
+      const response = await fetch('/api/votes/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employeeId: normalizedId,
+          name: trimmedName,
+        }),
+      });
       const data = await response.json();
 
       if (!response.ok) {
-        setServerError(data.error || 'Could not verify your Employee ID. Please try again.');
+        setServerError(data.error || 'Could not verify your details. Please try again.');
         setSubmitting(false);
         return;
       }
 
       if (data.alreadyVoted && data.vote) {
-        onAlreadyVoted(data.vote as VoteRecord);
+        onAlreadyVoted(data.vote as VoteRecord, data.duplicateField as DuplicateReason | undefined);
         return;
       }
 
@@ -110,8 +115,8 @@ export function EmployeeDetailsScreen({
           <div className="hidden lg:flex items-start gap-3 bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
             <ShieldCheck className="w-5 h-5 text-[#0071E3] shrink-0 mt-0.5" />
             <p className="text-[13px] leading-[19px] text-[#6E6E73]">
-              Employee IDs are normalized to uppercase and checked against submitted ballots
-              before voting.
+              Both Employee ID and Full Name are checked against submitted ballots so no voter
+              can vote more than once.
             </p>
           </div>
         </div>

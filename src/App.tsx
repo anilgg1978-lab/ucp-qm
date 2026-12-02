@@ -6,7 +6,7 @@ import { VoteScreen } from './components/VoteScreen';
 import { ThankYouScreen } from './components/ThankYouScreen';
 import { AlreadyVotedScreen } from './components/AlreadyVotedScreen';
 import { AdminLeaderboardScreen } from './components/AdminLeaderboardScreen';
-import type { EmployeeSession, EmployeeStep, VoteRecord } from './types';
+import type { DuplicateReason, EmployeeSession, EmployeeStep, VoteRecord } from './types';
 
 function isAdminPath(pathname: string): boolean {
   return pathname === '/admin' || pathname.startsWith('/admin/');
@@ -19,6 +19,7 @@ export default function App() {
   const [step, setStep] = useState<EmployeeStep>('welcome');
   const [employee, setEmployee] = useState<EmployeeSession | null>(null);
   const [voteRecord, setVoteRecord] = useState<VoteRecord | null>(null);
+  const [duplicateReason, setDuplicateReason] = useState<DuplicateReason>('both');
   const [votingClosed, setVotingClosed] = useState<boolean>(false);
   const [loadingStatus, setLoadingStatus] = useState<boolean>(true);
 
@@ -132,8 +133,9 @@ export default function App() {
                   setEmployee(emp);
                   setStep('vote');
                 }}
-                onAlreadyVoted={(record) => {
+                onAlreadyVoted={(record, reason) => {
                   setVoteRecord(record);
+                  setDuplicateReason(reason ?? 'both');
                   setStep('already-voted');
                 }}
                 onVotingClosed={handleVotingClosedDuringFlow}
@@ -147,8 +149,9 @@ export default function App() {
                   setVoteRecord(record);
                   setStep('thank-you');
                 }}
-                onAlreadyVoted={(record) => {
+                onAlreadyVoted={(record, reason) => {
                   setVoteRecord(record);
+                  setDuplicateReason(reason ?? 'both');
                   setStep('already-voted');
                 }}
                 onVotingClosed={handleVotingClosedDuringFlow}
@@ -162,6 +165,7 @@ export default function App() {
             {step === 'already-voted' && voteRecord && (
               <AlreadyVotedScreen
                 record={voteRecord}
+                duplicateReason={duplicateReason}
                 onBackToWelcome={handleResetToWelcome}
               />
             )}

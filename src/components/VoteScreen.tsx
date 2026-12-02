@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { AlertCircle, Check, Loader2, Vote, X } from 'lucide-react';
 import { TOTAL_POSTERS } from '../config';
-import type { EmployeeSession, VoteRecord } from '../types';
+import type { DuplicateReason, EmployeeSession, VoteRecord } from '../types';
 
 interface VoteScreenProps {
   employee: EmployeeSession;
   onVoteSubmitted: (record: VoteRecord) => void;
-  onAlreadyVoted: (record: VoteRecord) => void;
+  onAlreadyVoted: (record: VoteRecord, reason?: DuplicateReason) => void;
   onVotingClosed: () => void;
 }
 
@@ -121,7 +121,7 @@ export function VoteScreen({
 
       if (response.status === 409 && data.alreadyVoted && data.vote) {
         setConfirmOpen(false);
-        onAlreadyVoted(data.vote as VoteRecord);
+        onAlreadyVoted(data.vote as VoteRecord, data.duplicateField as DuplicateReason | undefined);
         return;
       }
 
