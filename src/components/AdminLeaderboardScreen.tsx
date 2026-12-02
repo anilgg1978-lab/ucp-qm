@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Award,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   Loader2,
@@ -11,15 +12,49 @@ import {
   Medal,
   RefreshCw,
   Search,
+  Trash2,
   Trophy,
   Users,
   Vote,
+  X,
 } from 'lucide-react';
 import { TOTAL_POSTERS } from '../config';
-import type { AdminSnapshot } from '../types';
+import type { AdminSnapshot, VotingStatus } from '../types';
 
 interface AdminLeaderboardScreenProps {
-  onVotingStatusChanged?: (votingClosed: boolean) => void;
+  onVotingStatusChanged?: (status: VotingStatus) => void;
+}
+
+function toDatetimeLocalValue(iso: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatReadableDateTime(iso: string | null): string {
+  if (!iso) return 'Not set';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'Not set';
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function toVotingStatus(snap: AdminSnapshot): VotingStatus {
+  return {
+    votingClosed: snap.votingClosed,
+    votingStartAt: snap.votingStartAt,
+    votingEndAt: snap.votingEndAt,
+    windowState: snap.windowState,
+    canVote: snap.canVote,
+    totalPosters: snap.totalPosters,
+  };
 }
 
 export function AdminLeaderboardScreen({
@@ -41,6 +76,20 @@ export function AdminLeaderboardScreen({
   const [filterMode, setFilterMode] = useState<'all' | 'voted'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Voting schedule (timing) form state
+  const [startInput, setStartInput] = useState('');
+  const [endInput, setEndInput] = useState('');
+  const [scheduleInitialized, setScheduleInitialized] = useState(false);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+
+  // Delete all data modal state
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [clearScheduleOnDelete, setClearScheduleOnDelete] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   function showToast(msg: string) {
     setToastMessage(msg);
@@ -100,7 +149,12 @@ export function AdminLeaderboardScreen({
         }
         const data = (await res.json()) as AdminSnapshot;
         setSnapshot(data);
-        onVotingStatusChanged?.(data.votingClosed);
+        if (!scheduleInitialized) {
+          setStartInput(toDatetimeLocalValue(data.votingStartAt));
+          setEndInput(toDatetimeLocalValue(data.votingEndAt));
+          setScheduleInitialized(true);
+        }
+        onVotingStatusChanged?.(toVotingStatus(data));
         if (isManual) showToast('Leaderboard refreshed');
       } catch {
         setConnectionError('Could not load live standings. Check connection and retry.');
@@ -109,7 +163,7 @@ export function AdminLeaderboardScreen({
         setRefreshing(false);
       }
     },
-    [adminPin, onVotingStatusChanged],
+    [adminPin, onVotingStatusChanged, scheduleInitialized],
   );
 
   // Connect live SSE stream once unlocked
@@ -137,7 +191,12 @@ export function AdminLeaderboardScreen({
         setSnapshot(data);
         setLoadingData(false);
         setStreamConnected(true);
-        onVotingStatusChanged?.(data.votingClosed);
+        if (!scheduleInitialized) {
+          setStartInput(toDatetimeLocalValue(data.votingStartAt));
+          setEndInput(toDatetimeLocalValue(data.votingEndAt));
+          setScheduleInitialized(true);
+        }
+        onVotingStatusChanged?.(toVotingStatus(data));
       } catch {
         // Ignore malformed frame
       }
@@ -183,14 +242,129 @@ export function AdminLeaderboardScreen({
       if (!res.ok) {
         throw new Error('Unable to update voting state.');
       }
-      const data = (await res.json()) as { votingClosed: boolean };
-      setSnapshot((prev) => (prev ? { ...prev, votingClosed: data.votingClosed } : prev));
-      onVotingStatusChanged?.(data.votingClosed);
+      const data = (await res.json()) as AdminSnapshot;
+      setSnapshot(data);
+      onVotingStatusChanged?.(toVotingStatus(data));
       showToast(data.votingClosed ? 'Voting is now closed' : 'Voting is now open');
     } catch {
       showToast('Failed to update voting status');
     } finally {
       setTogglingVoting(false);
+    }
+  }
+
+  async function handleSaveSchedule(e: FormEvent) {
+    e.preventDefault();
+    if (!adminPin || savingSchedule) return;
+    setScheduleError(null);
+
+    const startIso = startInput ? new Date(startInput).toISOString() : null;
+    const endIso = endInput ? new Date(endInput).toISOString() : null;
+
+    if (startIso && endIso && Date.parse(endIso) <= Date.parse(startIso)) {
+      setScheduleError('End time must be after the start time.');
+      return;
+    }
+
+    setSavingSchedule(true);
+    try {
+      const res = await fetch('/api/admin/schedule', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-pin': adminPin,
+        },
+        body: JSON.stringify({
+          votingStartAt: startIso,
+          votingEndAt: endIso,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setScheduleError(data.error || 'Could not save voting timing.');
+        setSavingSchedule(false);
+        return;
+      }
+      const updated = data as AdminSnapshot;
+      setSnapshot(updated);
+      setStartInput(toDatetimeLocalValue(updated.votingStartAt));
+      setEndInput(toDatetimeLocalValue(updated.votingEndAt));
+      onVotingStatusChanged?.(toVotingStatus(updated));
+      showToast('Voting schedule saved');
+    } catch {
+      setScheduleError('Network error while saving schedule.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
+
+  async function handleClearSchedule() {
+    if (!adminPin || savingSchedule) return;
+    setScheduleError(null);
+    setSavingSchedule(true);
+
+    try {
+      const res = await fetch('/api/admin/schedule', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-pin': adminPin,
+        },
+        body: JSON.stringify({ votingStartAt: null, votingEndAt: null }),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to clear schedule');
+      }
+      const updated = (await res.json()) as AdminSnapshot;
+      setSnapshot(updated);
+      setStartInput('');
+      setEndInput('');
+      onVotingStatusChanged?.(toVotingStatus(updated));
+      showToast('Voting schedule cleared');
+    } catch {
+      setScheduleError('Unable to clear schedule. Please try again.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
+
+  async function handleConfirmDeleteAll() {
+    if (!adminPin || deletingAll || deleteConfirmText.trim().toUpperCase() !== 'DELETE') return;
+    setDeletingAll(true);
+    setDeleteError(null);
+
+    try {
+      const res = await fetch('/api/admin/data', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-pin': adminPin,
+        },
+        body: JSON.stringify({ clearSchedule: clearScheduleOnDelete }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDeleteError(data.error || 'Failed to delete data.');
+        setDeletingAll(false);
+        return;
+      }
+      if (data.snapshot) {
+        const nextSnap = data.snapshot as AdminSnapshot;
+        setSnapshot(nextSnap);
+        onVotingStatusChanged?.(toVotingStatus(nextSnap));
+        if (clearScheduleOnDelete) {
+          setStartInput('');
+          setEndInput('');
+        }
+      }
+      setDeleteModalOpen(false);
+      setDeleteConfirmText('');
+      setClearScheduleOnDelete(false);
+      showToast(`Deleted ${data.deletedCount ?? 0} saved votes`);
+    } catch {
+      setDeleteError('Network error while deleting data. Please try again.');
+    } finally {
+      setDeletingAll(false);
     }
   }
 
@@ -505,6 +679,125 @@ export function AdminLeaderboardScreen({
         </div>
       </div>
 
+      {/* Voting Timing Schedule Card */}
+      <section
+        aria-labelledby="timing-heading"
+        className="bg-white rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(0,0,0,0.04)] mb-8"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#F5F5F7] text-[#0071E3] flex items-center justify-center shrink-0">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div>
+              <h2
+                id="timing-heading"
+                className="font-display font-semibold text-[17px] text-[#1D1D1F]"
+              >
+                Voting Schedule &amp; Timing
+              </h2>
+              <p className="text-[13px] text-[#6E6E73]">
+                Votes are accepted and saved automatically within the configured window
+              </p>
+            </div>
+          </div>
+
+          <span className="text-[12px] font-semibold text-[#0071E3] sm:text-right">
+            {snapshot.windowState === 'open'
+              ? 'Window Open'
+              : snapshot.windowState === 'not-started'
+                ? 'Scheduled · Not Started'
+                : snapshot.windowState === 'ended'
+                  ? 'Window Ended'
+                  : 'Manually Closed'}
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveSchedule} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="voting-start-time"
+                className="block text-[13px] font-medium text-[#1D1D1F] mb-1.5"
+              >
+                Start Date &amp; Time
+              </label>
+              <input
+                id="voting-start-time"
+                type="datetime-local"
+                value={startInput}
+                onChange={(e) => {
+                  setStartInput(e.target.value);
+                  if (scheduleError) setScheduleError(null);
+                }}
+                className="w-full h-11 rounded-xl bg-[#F5F5F7] px-3.5 text-[14px] text-[#1D1D1F] outline-none focus:bg-white focus:ring-2 focus:ring-[#0071E3] transition-all tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="voting-end-time"
+                className="block text-[13px] font-medium text-[#1D1D1F] mb-1.5"
+              >
+                End Date &amp; Time
+              </label>
+              <input
+                id="voting-end-time"
+                type="datetime-local"
+                value={endInput}
+                onChange={(e) => {
+                  setEndInput(e.target.value);
+                  if (scheduleError) setScheduleError(null);
+                }}
+                className="w-full h-11 rounded-xl bg-[#F5F5F7] px-3.5 text-[14px] text-[#1D1D1F] outline-none focus:bg-white focus:ring-2 focus:ring-[#0071E3] transition-all tabular-nums"
+              />
+            </div>
+          </div>
+
+          {scheduleError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-[#FFDAD6] text-[#93000A] px-3.5 py-2.5 text-[13px] font-medium flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{scheduleError}</span>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
+            <p className="text-[12px] text-[#6E6E73] tabular-nums">
+              Saved window:{' '}
+              <span className="font-medium text-[#1D1D1F]">
+                {snapshot.votingStartAt || snapshot.votingEndAt
+                  ? `${formatReadableDateTime(snapshot.votingStartAt)} → ${formatReadableDateTime(snapshot.votingEndAt)}`
+                  : 'Always open (no time limit set)'}
+              </span>
+            </p>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {(snapshot.votingStartAt || snapshot.votingEndAt || startInput || endInput) && (
+                <button
+                  type="button"
+                  disabled={savingSchedule}
+                  onClick={handleClearSchedule}
+                  className="h-[40px] px-4 rounded-xl bg-[#F5F5F7] hover:bg-[#E8E8ED] text-[#1D1D1F] text-[13px] font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  Clear Timing
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={savingSchedule}
+                className="h-[40px] px-5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-[13px] font-semibold transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {savingSchedule && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Save Timing</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </section>
+
       {/* Top 1, 2 & 3 Highest-Voted Posters */}
       <section aria-labelledby="podium-heading" className="mb-9">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3.5 px-1">
@@ -763,6 +1056,143 @@ export function AdminLeaderboardScreen({
           </div>
         </div>
       </section>
+
+      {/* Admin Data Management — Delete All Data */}
+      <section
+        aria-labelledby="data-management-heading"
+        className="mt-9 bg-white rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(0,0,0,0.04)] border border-[#BA1A1A]/15 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+      >
+        <div>
+          <h2
+            id="data-management-heading"
+            className="font-display font-semibold text-[17px] text-[#1D1D1F]"
+          >
+            Reset &amp; Delete All Data
+          </h2>
+          <p className="text-[13px] text-[#6E6E73] mt-0.5">
+            Permanently erase all {snapshot.totalVotes.toLocaleString()} recorded votes and start
+            fresh when needed. Export CSV first if you need a backup.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setDeleteConfirmText('');
+            setDeleteError(null);
+            setClearScheduleOnDelete(false);
+            setDeleteModalOpen(true);
+          }}
+          className="inline-flex items-center justify-center gap-2 h-[44px] px-4 rounded-xl bg-[#FFDAD6]/70 hover:bg-[#FFDAD6] text-[#93000A] text-[14px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <Trash2 className="w-4 h-4" />
+          <span>Delete All Data</span>
+        </button>
+      </section>
+
+      {/* Delete All Data Confirmation Dialog */}
+      {deleteModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-md"
+        >
+          <div className="w-full max-w-md bg-white rounded-2xl p-6 shadow-[0_24px_54px_rgba(0,0,0,0.22)]">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div className="w-11 h-11 rounded-xl bg-[#FFDAD6] text-[#BA1A1A] flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                onClick={() => setDeleteModalOpen(false)}
+                className="w-9 h-9 rounded-full bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <h3
+              id="delete-modal-title"
+              className="font-display font-semibold text-[20px] text-[#1D1D1F]"
+            >
+              Delete all voting data?
+            </h3>
+            <p className="text-[14px] leading-[20px] text-[#6E6E73] mt-1.5">
+              This will permanently remove all{' '}
+              <strong className="text-[#1D1D1F]">
+                {snapshot.totalVotes.toLocaleString()} saved{' '}
+                {snapshot.totalVotes === 1 ? 'vote' : 'votes'}
+              </strong>{' '}
+              and reset every poster count to 0. This action cannot be undone.
+            </p>
+
+            <label className="mt-4 flex items-center gap-2.5 text-[13px] text-[#1D1D1F] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={clearScheduleOnDelete}
+                onChange={(e) => setClearScheduleOnDelete(e.target.checked)}
+                className="w-4 h-4 rounded accent-[#0071E3]"
+              />
+              <span>Also clear voting schedule timing &amp; reopen voting</span>
+            </label>
+
+            <div className="mt-4">
+              <label
+                htmlFor="delete-confirm-input"
+                className="block text-[12px] font-semibold text-[#6E6E73] mb-1.5"
+              >
+                Type <span className="font-mono text-[#1D1D1F]">DELETE</span> to confirm
+              </label>
+              <input
+                id="delete-confirm-input"
+                type="text"
+                autoComplete="off"
+                placeholder="DELETE"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                className="w-full h-11 rounded-xl bg-[#F5F5F7] px-3.5 font-mono text-[15px] text-[#1D1D1F] outline-none focus:bg-white focus:ring-2 focus:ring-[#BA1A1A]"
+              />
+            </div>
+
+            {deleteError && (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl bg-[#FFDAD6] text-[#93000A] px-3.5 py-2 text-[13px] font-medium"
+              >
+                {deleteError}
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                disabled={deletingAll}
+                onClick={() => setDeleteModalOpen(false)}
+                className="flex-1 h-[46px] rounded-full bg-[#F5F5F7] hover:bg-[#E8E8ED] text-[#1D1D1F] font-display font-semibold text-[15px] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingAll || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                onClick={handleConfirmDeleteAll}
+                className="flex-1 h-[46px] rounded-full bg-[#BA1A1A] hover:bg-[#93000A] text-white font-display font-semibold text-[15px] inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+              >
+                {deletingAll ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <span>Delete All Data</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

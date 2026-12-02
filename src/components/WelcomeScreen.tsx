@@ -1,19 +1,63 @@
-import { ArrowRight, Award, Hash, Lock, ShieldCheck, Vote } from 'lucide-react';
+import { ArrowRight, Award, Clock, Hash, Lock, ShieldCheck, Vote } from 'lucide-react';
 import { TOTAL_POSTERS } from '../config';
+import type { VotingStatus } from '../types';
 
 interface WelcomeScreenProps {
-  votingClosed: boolean;
+  votingStatus: VotingStatus;
   loadingStatus: boolean;
   onStartVoting: () => void;
   onNavigateAdmin: () => void;
 }
 
+function formatDateTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}
+
 export function WelcomeScreen({
-  votingClosed,
+  votingStatus,
   loadingStatus,
   onStartVoting,
   onNavigateAdmin,
 }: WelcomeScreenProps) {
+  const { windowState, canVote, votingStartAt, votingEndAt } = votingStatus;
+  const startLabel = formatDateTime(votingStartAt);
+  const endLabel = formatDateTime(votingEndAt);
+  const hasSchedule = Boolean(startLabel || endLabel);
+
+  let statusTitle: string | null = null;
+  let statusDescription: string | null = null;
+  let ctaLabel = 'Start Voting';
+
+  if (loadingStatus) {
+    ctaLabel = 'Checking voting status...';
+  } else if (windowState === 'closed-manual') {
+    statusTitle = 'Voting is currently closed';
+    statusDescription =
+      'The organizer has paused or closed the ballot window. All submitted votes remain saved.';
+    ctaLabel = 'Voting Closed';
+  } else if (windowState === 'not-started') {
+    statusTitle = 'Voting has not started yet';
+    statusDescription = startLabel
+      ? `Ballots will open on ${startLabel}${endLabel ? ` and close on ${endLabel}` : ''}.`
+      : 'Please return when the scheduled voting window begins.';
+    ctaLabel = 'Voting Opens Soon';
+  } else if (windowState === 'ended') {
+    statusTitle = 'Voting window has ended';
+    statusDescription = endLabel
+      ? `Voting closed on ${endLabel}. Thank you to everyone who voted.`
+      : 'The scheduled voting window has ended. Thank you for participating.';
+    ctaLabel = 'Voting Ended';
+  }
+
   return (
     <div className="flex-1 flex flex-col w-full bg-[#F5F5F7] min-h-screen pt-safe pb-safe">
       <div className="flex-1 w-full max-w-5xl mx-auto px-5 sm:px-8 py-10 lg:py-16 flex flex-col justify-between">
@@ -33,42 +77,49 @@ export function WelcomeScreen({
               your top choice. One vote per employee.
             </p>
 
-            {votingClosed && (
+            {/* Scheduled Window Info (when open & schedule configured) */}
+            {canVote && hasSchedule && !loadingStatus && (
+              <div className="mt-5 w-full max-w-md rounded-2xl bg-white px-4 py-3.5 shadow-[0_2px_12px_rgba(0,0,0,0.03)] border border-black/[0.06] flex items-start gap-3 text-left">
+                <Clock className="w-4 h-4 text-[#0071E3] mt-0.5 shrink-0" />
+                <div className="text-[13px] leading-[18px]">
+                  <p className="font-semibold text-[#1D1D1F]">Voting Window Active</p>
+                  <p className="text-[#6E6E73] mt-0.5 tabular-nums">
+                    {startLabel && endLabel
+                      ? `${startLabel} – ${endLabel}`
+                      : startLabel
+                        ? `Opened ${startLabel}`
+                        : `Closes ${endLabel}`}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Blocked / Closed Notice */}
+            {statusTitle && !loadingStatus && (
               <div
                 role="status"
                 className="mt-6 w-full max-w-md rounded-2xl bg-white p-4 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.06] text-left"
               >
-                <p className="text-[14px] font-semibold text-[#1D1D1F]">
-                  Voting is currently closed
-                </p>
-                <p className="text-[13px] text-[#6E6E73] mt-0.5">
-                  The Quality Month ballot window has closed. Thank you to everyone who
-                  participated.
-                </p>
+                <p className="text-[14px] font-semibold text-[#1D1D1F]">{statusTitle}</p>
+                <p className="text-[13px] text-[#6E6E73] mt-0.5">{statusDescription}</p>
               </div>
             )}
 
             <div className="w-full max-w-sm mt-8 flex flex-col items-center lg:items-start">
               <button
                 type="button"
-                disabled={votingClosed || loadingStatus}
+                disabled={!canVote || loadingStatus}
                 onClick={onStartVoting}
                 className="group w-full h-[54px] rounded-full bg-[#0071E3] hover:bg-[#0077ED] active:bg-[#0062C4] text-white font-display font-semibold text-[17px] flex items-center justify-center gap-2 shadow-sm hover:shadow-md active:scale-[0.98] transition-all duration-200 disabled:opacity-40 disabled:pointer-events-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071E3] focus-visible:ring-offset-2"
               >
-                <span className="whitespace-nowrap">
-                  {loadingStatus
-                    ? 'Checking voting status...'
-                    : votingClosed
-                      ? 'Voting Closed'
-                      : 'Start Voting'}
-                </span>
-                {!loadingStatus && !votingClosed && (
+                <span className="whitespace-nowrap">{ctaLabel}</span>
+                {!loadingStatus && canVote && (
                   <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-0.5" />
                 )}
               </button>
 
               <p className="mt-3 text-[12px] text-[#86868B]">
-                Employee ID required · Votes cannot be changed after submission
+                Employee ID &amp; Full Name required · Votes cannot be changed
               </p>
             </div>
           </div>
@@ -124,7 +175,7 @@ export function WelcomeScreen({
                 <div className="flex flex-col items-center text-center">
                   <ShieldCheck className="w-5 h-5 text-[#0071E3] mb-1.5" />
                   <span className="text-[14px] font-semibold text-[#1D1D1F]">Verified</span>
-                  <span className="text-[12px] text-[#86868B]">By Employee ID</span>
+                  <span className="text-[12px] text-[#86868B]">ID &amp; Name</span>
                 </div>
               </div>
             </div>

@@ -12,6 +12,17 @@ export interface EmployeeSession {
 
 export type DuplicateReason = 'employeeId' | 'name' | 'both';
 
+export type VotingWindowState = 'open' | 'not-started' | 'ended' | 'closed-manual';
+
+export interface VotingStatus {
+  votingClosed: boolean;
+  votingStartAt: string | null;
+  votingEndAt: string | null;
+  windowState: VotingWindowState;
+  canVote: boolean;
+  totalPosters: number;
+}
+
 export interface VoteRecord {
   employeeId: string;
   name: string;
@@ -44,6 +55,10 @@ export interface AdminSnapshot {
   totalVotes: number;
   uniqueVoters: number;
   votingClosed: boolean;
+  votingStartAt: string | null;
+  votingEndAt: string | null;
+  windowState: VotingWindowState;
+  canVote: boolean;
   totalPosters: number;
   estimatedEmployees: number;
   updatedAt: string;

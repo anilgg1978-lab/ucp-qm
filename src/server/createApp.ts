@@ -9,10 +9,13 @@ import type {
   PodiumCardData,
   PosterStanding,
   VoteRecord,
+  VotingWindowState,
 } from '../types.ts';
 
 interface StoreData {
   votingClosed: boolean;
+  votingStartAt: string | null;
+  votingEndAt: string | null;
   votes: Record<string, VoteRecord>;
 }
 
@@ -21,50 +24,119 @@ const DATA_DIR = process.env.VERCEL
   : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'votes-store.json');
 
-function loadStore(): StoreData {
+const KV_URL = (
+  process.env.KV_REST_API_URL ||
+  process.env.UPSTASH_REDIS_REST_URL ||
+  ''
+).replace(/\/+$/, '');
+const KV_TOKEN =
+  process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const KV_KEY = 'quality-month:poster-vote:store-v1';
+const USE_REMOTE_KV = Boolean(KV_URL && KV_TOKEN);
+
+function createEmptyStore(): StoreData {
+  return {
+    votingClosed: false,
+    votingStartAt: null,
+    votingEndAt: null,
+    votes: {},
+  };
+}
+
+function normalizeStore(raw: unknown): StoreData {
+  if (!raw || typeof raw !== 'object') {
+    return createEmptyStore();
+  }
+  const obj = raw as Partial<StoreData>;
+  return {
+    votingClosed: Boolean(obj.votingClosed),
+    votingStartAt:
+      typeof obj.votingStartAt === 'string' && !Number.isNaN(Date.parse(obj.votingStartAt))
+        ? obj.votingStartAt
+        : null,
+    votingEndAt:
+      typeof obj.votingEndAt === 'string' && !Number.isNaN(Date.parse(obj.votingEndAt))
+        ? obj.votingEndAt
+        : null,
+    votes: obj.votes && typeof obj.votes === 'object' ? obj.votes : {},
+  };
+}
+
+function loadStoreFromDisk(): StoreData {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (!fs.existsSync(STORE_FILE)) {
-      const initial: StoreData = { votingClosed: false, votes: {} };
+      const initial = createEmptyStore();
       fs.writeFileSync(STORE_FILE, JSON.stringify(initial, null, 2), 'utf-8');
       return initial;
     }
     const raw = fs.readFileSync(STORE_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as StoreData;
-    if (
-      typeof parsed.votingClosed !== 'boolean' ||
-      !parsed.votes ||
-      typeof parsed.votes !== 'object'
-    ) {
-      throw new Error('Malformed store file');
-    }
-    return parsed;
+    return normalizeStore(JSON.parse(raw));
   } catch {
-    const fallback: StoreData = { votingClosed: false, votes: {} };
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(STORE_FILE, JSON.stringify(fallback, null, 2), 'utf-8');
-    } catch {
-      // Ignore write failures in read-only fallback
-    }
-    return fallback;
+    return createEmptyStore();
   }
 }
 
-function saveStore(data: StoreData): void {
+function saveStoreToDisk(data: StoreData): void {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    fs.writeFileSync(STORE_FILE, JSON.stringify(data, null, 2), 'utf-8');
+    const tmpFile = `${STORE_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, STORE_FILE);
   } catch (err) {
-    console.error('Failed to persist votes store:', err);
+    console.error('Failed to persist votes store to disk:', err);
   }
 }
 
-const store: StoreData = loadStore();
+let cachedStore: StoreData = loadStoreFromDisk();
+
+async function readStore(): Promise<StoreData> {
+  if (USE_REMOTE_KV) {
+    try {
+      const res = await fetch(`${KV_URL}/get/${encodeURIComponent(KV_KEY)}`, {
+        headers: { Authorization: `Bearer ${KV_TOKEN}` },
+      });
+      if (res.ok) {
+        const payload = (await res.json()) as { result?: string | null };
+        if (typeof payload.result === 'string' && payload.result.length > 0) {
+          cachedStore = normalizeStore(JSON.parse(payload.result));
+          return cachedStore;
+        }
+        return cachedStore;
+      }
+    } catch (err) {
+      console.error('Remote KV read failed, falling back to local store:', err);
+    }
+  }
+
+  cachedStore = loadStoreFromDisk();
+  return cachedStore;
+}
+
+async function writeStore(data: StoreData): Promise<void> {
+  cachedStore = data;
+  saveStoreToDisk(data);
+
+  if (USE_REMOTE_KV) {
+    try {
+      await fetch(`${KV_URL}/set/${encodeURIComponent(KV_KEY)}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${KV_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(JSON.stringify(data)),
+      });
+    } catch (err) {
+      console.error('Remote KV write failed:', err);
+    }
+  }
+}
+
 const sseClients = new Set<express.Response>();
 
 function normalizeEmployeeId(raw: string): string {
@@ -75,13 +147,57 @@ function normalizeName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+function computeWindowState(data: StoreData): {
+  windowState: VotingWindowState;
+  canVote: boolean;
+  blockMessage: string | null;
+} {
+  if (data.votingClosed) {
+    return {
+      windowState: 'closed-manual',
+      canVote: false,
+      blockMessage: 'Voting is currently closed by the organizer.',
+    };
+  }
+
+  const now = Date.now();
+  if (data.votingStartAt) {
+    const startMs = Date.parse(data.votingStartAt);
+    if (!Number.isNaN(startMs) && now < startMs) {
+      return {
+        windowState: 'not-started',
+        canVote: false,
+        blockMessage: 'Voting has not started yet. Please return during the scheduled voting window.',
+      };
+    }
+  }
+
+  if (data.votingEndAt) {
+    const endMs = Date.parse(data.votingEndAt);
+    if (!Number.isNaN(endMs) && now > endMs) {
+      return {
+        windowState: 'ended',
+        canVote: false,
+        blockMessage: 'The scheduled voting window has ended. No new ballots can be submitted.',
+      };
+    }
+  }
+
+  return {
+    windowState: 'open',
+    canVote: true,
+    blockMessage: null,
+  };
+}
+
 function findDuplicateVote(
+  data: StoreData,
   normalizedId: string,
   normalizedName: string,
 ): { vote: VoteRecord; duplicateField: DuplicateReason; message: string } | null {
-  const byId = normalizedId ? store.votes[normalizedId] : undefined;
+  const byId = normalizedId ? data.votes[normalizedId] : undefined;
   const byName = normalizedName
-    ? Object.values(store.votes).find((v) => normalizeName(v.name) === normalizedName)
+    ? Object.values(data.votes).find((v) => normalizeName(v.name) === normalizedName)
     : undefined;
 
   if (byId && byName) {
@@ -121,6 +237,7 @@ function buildSnapshot(data: StoreData): AdminSnapshot {
   );
   const totalVotes = voters.length;
   const uniqueVoters = voters.length;
+  const { windowState, canVote } = computeWindowState(data);
 
   const counts = new Map<number, number>();
   for (let p = 1; p <= TOTAL_POSTERS; p++) {
@@ -232,6 +349,10 @@ function buildSnapshot(data: StoreData): AdminSnapshot {
     totalVotes,
     uniqueVoters,
     votingClosed: data.votingClosed,
+    votingStartAt: data.votingStartAt,
+    votingEndAt: data.votingEndAt,
+    windowState,
+    canVote,
     totalPosters: TOTAL_POSTERS,
     estimatedEmployees: ESTIMATED_EMPLOYEES,
     updatedAt: new Date().toISOString(),
@@ -241,9 +362,9 @@ function buildSnapshot(data: StoreData): AdminSnapshot {
   };
 }
 
-function broadcastSnapshot(): void {
+function broadcastSnapshot(data: StoreData): void {
   if (sseClients.size === 0) return;
-  const payload = `data: ${JSON.stringify(buildSnapshot(store))}\n\n`;
+  const payload = `data: ${JSON.stringify(buildSnapshot(data))}\n\n`;
   for (const client of sseClients) {
     try {
       client.write(payload);
@@ -273,14 +394,21 @@ export function createApiApp(): express.Express {
     res.json({ ok: true });
   });
 
-  app.get('/api/status', (_req, res) => {
+  app.get('/api/status', async (_req, res) => {
+    const store = await readStore();
+    const { windowState, canVote } = computeWindowState(store);
     res.json({
       votingClosed: store.votingClosed,
+      votingStartAt: store.votingStartAt,
+      votingEndAt: store.votingEndAt,
+      windowState,
+      canVote,
       totalPosters: TOTAL_POSTERS,
     });
   });
 
-  app.post('/api/votes/check', (req, res) => {
+  app.post('/api/votes/check', async (req, res) => {
+    const store = await readStore();
     const { employeeId, name } = req.body as { employeeId?: string; name?: string };
     const normalizedId = typeof employeeId === 'string' ? normalizeEmployeeId(employeeId) : '';
     const trimmedName = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
@@ -294,25 +422,32 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const duplicate = findDuplicateVote(normalizedId, normalizeName(trimmedName));
+    const { windowState, canVote, blockMessage } = computeWindowState(store);
+    const duplicate = findDuplicateVote(store, normalizedId, normalizeName(trimmedName));
     if (duplicate) {
       res.json({
         alreadyVoted: true,
         duplicateField: duplicate.duplicateField,
         vote: duplicate.vote,
         message: duplicate.message,
-        votingClosed: store.votingClosed,
+        votingClosed: !canVote,
+        windowState,
+        canVote,
       });
       return;
     }
 
     res.json({
       alreadyVoted: false,
-      votingClosed: store.votingClosed,
+      votingClosed: !canVote,
+      windowState,
+      canVote,
+      blockMessage,
     });
   });
 
-  app.get('/api/votes/check/:employeeId', (req, res) => {
+  app.get('/api/votes/check/:employeeId', async (req, res) => {
+    const store = await readStore();
     const normalizedId = normalizeEmployeeId(req.params.employeeId || '');
     const queryName = typeof req.query.name === 'string' ? normalizeName(req.query.name) : '';
     if (!normalizedId || normalizedId.length > 64) {
@@ -320,29 +455,37 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const duplicate = findDuplicateVote(normalizedId, queryName);
+    const { windowState, canVote } = computeWindowState(store);
+    const duplicate = findDuplicateVote(store, normalizedId, queryName);
     if (duplicate) {
       res.json({
         alreadyVoted: true,
         duplicateField: duplicate.duplicateField,
         vote: duplicate.vote,
         message: duplicate.message,
-        votingClosed: store.votingClosed,
+        votingClosed: !canVote,
+        windowState,
+        canVote,
       });
       return;
     }
 
     res.json({
       alreadyVoted: false,
-      votingClosed: store.votingClosed,
+      votingClosed: !canVote,
+      windowState,
+      canVote,
     });
   });
 
-  app.post('/api/votes', (req, res) => {
-    if (store.votingClosed) {
+  app.post('/api/votes', async (req, res) => {
+    const store = await readStore();
+    const { windowState, canVote, blockMessage } = computeWindowState(store);
+    if (!canVote) {
       res.status(403).json({
         votingClosed: true,
-        error: 'Voting is currently closed. No new ballots can be submitted.',
+        windowState,
+        error: blockMessage || 'Voting is currently closed.',
       });
       return;
     }
@@ -378,7 +521,7 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const duplicate = findDuplicateVote(normalizedId, normalizeName(trimmedName));
+    const duplicate = findDuplicateVote(store, normalizedId, normalizeName(trimmedName));
     if (duplicate) {
       res.status(409).json({
         alreadyVoted: true,
@@ -397,8 +540,8 @@ export function createApiApp(): express.Express {
     };
 
     store.votes[normalizedId] = record;
-    saveStore(store);
-    broadcastSnapshot();
+    await writeStore(store);
+    broadcastSnapshot(store);
 
     res.status(201).json({ vote: record });
   });
@@ -412,21 +555,23 @@ export function createApiApp(): express.Express {
     res.status(401).json({ error: 'Incorrect admin PIN. Please try again.' });
   });
 
-  app.get('/api/admin/snapshot', (req, res) => {
+  app.get('/api/admin/snapshot', async (req, res) => {
     if (!isValidAdminPin(req.headers['x-admin-pin'])) {
       res.status(401).json({ error: 'Admin authorization required.' });
       return;
     }
+    const store = await readStore();
     res.json(buildSnapshot(store));
   });
 
-  app.get('/api/admin/stream', (req, res) => {
+  app.get('/api/admin/stream', async (req, res) => {
     const pin = typeof req.query.pin === 'string' ? req.query.pin : '';
     if (!isValidAdminPin(pin)) {
       res.status(401).json({ error: 'Admin authorization required.' });
       return;
     }
 
+    const store = await readStore();
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -450,7 +595,7 @@ export function createApiApp(): express.Express {
     });
   });
 
-  app.post('/api/admin/voting-status', (req, res) => {
+  app.post('/api/admin/voting-status', async (req, res) => {
     if (!isValidAdminPin(req.headers['x-admin-pin'])) {
       res.status(401).json({ error: 'Admin authorization required.' });
       return;
@@ -462,19 +607,94 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const store = await readStore();
     store.votingClosed = votingClosed;
-    saveStore(store);
-    broadcastSnapshot();
+    await writeStore(store);
+    broadcastSnapshot(store);
 
-    res.json({ votingClosed: store.votingClosed });
+    res.json(buildSnapshot(store));
   });
 
-  app.get('/api/admin/export-csv', (req, res) => {
+  app.post('/api/admin/schedule', async (req, res) => {
     if (!isValidAdminPin(req.headers['x-admin-pin'])) {
       res.status(401).json({ error: 'Admin authorization required.' });
       return;
     }
 
+    const { votingStartAt, votingEndAt } = req.body as {
+      votingStartAt?: string | null;
+      votingEndAt?: string | null;
+    };
+
+    let parsedStart: string | null = null;
+    let parsedEnd: string | null = null;
+
+    if (votingStartAt !== null && votingStartAt !== undefined && votingStartAt !== '') {
+      const ms = Date.parse(String(votingStartAt));
+      if (Number.isNaN(ms)) {
+        res.status(400).json({ error: 'Invalid start date and time.' });
+        return;
+      }
+      parsedStart = new Date(ms).toISOString();
+    }
+
+    if (votingEndAt !== null && votingEndAt !== undefined && votingEndAt !== '') {
+      const ms = Date.parse(String(votingEndAt));
+      if (Number.isNaN(ms)) {
+        res.status(400).json({ error: 'Invalid end date and time.' });
+        return;
+      }
+      parsedEnd = new Date(ms).toISOString();
+    }
+
+    if (parsedStart && parsedEnd && Date.parse(parsedEnd) <= Date.parse(parsedStart)) {
+      res.status(400).json({ error: 'End time must be after the start time.' });
+      return;
+    }
+
+    const store = await readStore();
+    store.votingStartAt = parsedStart;
+    store.votingEndAt = parsedEnd;
+    await writeStore(store);
+    broadcastSnapshot(store);
+
+    res.json(buildSnapshot(store));
+  });
+
+  app.delete('/api/admin/data', async (req, res) => {
+    if (!isValidAdminPin(req.headers['x-admin-pin'])) {
+      res.status(401).json({ error: 'Admin authorization required.' });
+      return;
+    }
+
+    const clearSchedule = Boolean(req.body && req.body.clearSchedule);
+    const store = await readStore();
+    const deletedCount = Object.keys(store.votes).length;
+
+    store.votes = {};
+    if (clearSchedule) {
+      store.votingStartAt = null;
+      store.votingEndAt = null;
+      store.votingClosed = false;
+    }
+
+    await writeStore(store);
+    broadcastSnapshot(store);
+
+    res.json({
+      ok: true,
+      deletedCount,
+      snapshot: buildSnapshot(store),
+    });
+  });
+
+  app.get('/api/admin/export-csv', async (req, res) => {
+    if (!isValidAdminPin(req.headers['x-admin-pin'])) {
+      res.status(401).json({ error: 'Admin authorization required.' });
+      return;
+    }
+
+    const store = await readStore();
     const snapshot = buildSnapshot(store);
     const lines: string[] = [];
 

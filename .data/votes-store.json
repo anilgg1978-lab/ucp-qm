@@ -1,4 +1,6 @@
 {
   "votingClosed": false,
+  "votingStartAt": null,
+  "votingEndAt": null,
   "votes": {}
 }

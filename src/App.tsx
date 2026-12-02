@@ -6,11 +6,27 @@ import { VoteScreen } from './components/VoteScreen';
 import { ThankYouScreen } from './components/ThankYouScreen';
 import { AlreadyVotedScreen } from './components/AlreadyVotedScreen';
 import { AdminLeaderboardScreen } from './components/AdminLeaderboardScreen';
-import type { DuplicateReason, EmployeeSession, EmployeeStep, VoteRecord } from './types';
+import { TOTAL_POSTERS } from './config';
+import type {
+  DuplicateReason,
+  EmployeeSession,
+  EmployeeStep,
+  VoteRecord,
+  VotingStatus,
+} from './types';
 
 function isAdminPath(pathname: string): boolean {
   return pathname === '/admin' || pathname.startsWith('/admin/');
 }
+
+const DEFAULT_STATUS: VotingStatus = {
+  votingClosed: false,
+  votingStartAt: null,
+  votingEndAt: null,
+  windowState: 'open',
+  canVote: true,
+  totalPosters: TOTAL_POSTERS,
+};
 
 export default function App() {
   const [routeIsAdmin, setRouteIsAdmin] = useState<boolean>(() =>
@@ -20,7 +36,7 @@ export default function App() {
   const [employee, setEmployee] = useState<EmployeeSession | null>(null);
   const [voteRecord, setVoteRecord] = useState<VoteRecord | null>(null);
   const [duplicateReason, setDuplicateReason] = useState<DuplicateReason>('both');
-  const [votingClosed, setVotingClosed] = useState<boolean>(false);
+  const [votingStatus, setVotingStatus] = useState<VotingStatus>(DEFAULT_STATUS);
   const [loadingStatus, setLoadingStatus] = useState<boolean>(true);
 
   const navigate = useCallback((path: '/' | '/admin') => {
@@ -43,11 +59,11 @@ export default function App() {
     try {
       const res = await fetch('/api/status');
       if (res.ok) {
-        const data = (await res.json()) as { votingClosed: boolean };
-        setVotingClosed(Boolean(data.votingClosed));
+        const data = (await res.json()) as VotingStatus;
+        setVotingStatus(data);
       }
     } catch {
-      // Keep default open state if offline check fails
+      // Keep last known status if offline
     } finally {
       setLoadingStatus(false);
     }
@@ -56,6 +72,15 @@ export default function App() {
   useEffect(() => {
     refreshVotingStatus();
   }, [refreshVotingStatus]);
+
+  // Periodically refresh voting window status on welcome screen so start/end times apply automatically
+  useEffect(() => {
+    if (routeIsAdmin || step !== 'welcome') return;
+    const timer = setInterval(() => {
+      refreshVotingStatus();
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [routeIsAdmin, step, refreshVotingStatus]);
 
   function handleBack() {
     if (routeIsAdmin) {
@@ -84,9 +109,9 @@ export default function App() {
   }
 
   function handleVotingClosedDuringFlow() {
-    setVotingClosed(true);
     setEmployee(null);
     setStep('welcome');
+    refreshVotingStatus();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -113,13 +138,13 @@ export default function App() {
       <main className="flex-1 flex flex-col w-full">
         {routeIsAdmin ? (
           <AdminLeaderboardScreen
-            onVotingStatusChanged={(closed) => setVotingClosed(closed)}
+            onVotingStatusChanged={(next) => setVotingStatus(next)}
           />
         ) : (
           <>
             {step === 'welcome' && (
               <WelcomeScreen
-                votingClosed={votingClosed}
+                votingStatus={votingStatus}
                 loadingStatus={loadingStatus}
                 onStartVoting={() => setStep('employee-details')}
                 onNavigateAdmin={() => navigate('/admin')}
