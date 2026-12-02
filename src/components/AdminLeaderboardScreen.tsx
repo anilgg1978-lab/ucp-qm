@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Award,
@@ -10,8 +10,10 @@ import {
   Lock,
   LogOut,
   Medal,
+  Play,
   RefreshCw,
   Search,
+  Square,
   Trash2,
   Trophy,
   Users,
@@ -80,9 +82,14 @@ export function AdminLeaderboardScreen({
   // Voting schedule (timing) form state
   const [startInput, setStartInput] = useState('');
   const [endInput, setEndInput] = useState('');
-  const [scheduleInitialized, setScheduleInitialized] = useState(false);
+  const scheduleInitializedRef = useRef(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+
+  // Individual vote management state
+  const [voterSearchQuery, setVoterSearchQuery] = useState('');
+  const [confirmDeleteVoteId, setConfirmDeleteVoteId] = useState<string | null>(null);
+  const [deletingVoteId, setDeletingVoteId] = useState<string | null>(null);
 
   // Delete all data modal state
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -129,6 +136,15 @@ export function AdminLeaderboardScreen({
     }
   }
 
+  const handleLockAdmin = useCallback(() => {
+    // Locking admin only clears local UI session — saved votes & active voting remain untouched on server
+    setAdminPin(null);
+    setSnapshot(null);
+    scheduleInitializedRef.current = false;
+    setConfirmDeleteVoteId(null);
+    setVoterSearchQuery('');
+  }, []);
+
   const fetchSnapshot = useCallback(
     async (isManual = false) => {
       if (!adminPin) return;
@@ -141,7 +157,7 @@ export function AdminLeaderboardScreen({
           headers: { 'x-admin-pin': adminPin },
         });
         if (res.status === 401) {
-          setAdminPin(null);
+          handleLockAdmin();
           return;
         }
         if (!res.ok) {
@@ -149,10 +165,10 @@ export function AdminLeaderboardScreen({
         }
         const data = (await res.json()) as AdminSnapshot;
         setSnapshot(data);
-        if (!scheduleInitialized) {
+        if (!scheduleInitializedRef.current) {
           setStartInput(toDatetimeLocalValue(data.votingStartAt));
           setEndInput(toDatetimeLocalValue(data.votingEndAt));
-          setScheduleInitialized(true);
+          scheduleInitializedRef.current = true;
         }
         onVotingStatusChanged?.(toVotingStatus(data));
         if (isManual) showToast('Leaderboard refreshed');
@@ -163,7 +179,7 @@ export function AdminLeaderboardScreen({
         setRefreshing(false);
       }
     },
-    [adminPin, onVotingStatusChanged, scheduleInitialized],
+    [adminPin, handleLockAdmin, onVotingStatusChanged],
   );
 
   // Connect live SSE stream once unlocked
@@ -191,10 +207,10 @@ export function AdminLeaderboardScreen({
         setSnapshot(data);
         setLoadingData(false);
         setStreamConnected(true);
-        if (!scheduleInitialized) {
+        if (!scheduleInitializedRef.current) {
           setStartInput(toDatetimeLocalValue(data.votingStartAt));
           setEndInput(toDatetimeLocalValue(data.votingEndAt));
-          setScheduleInitialized(true);
+          scheduleInitializedRef.current = true;
         }
         onVotingStatusChanged?.(toVotingStatus(data));
       } catch {
@@ -225,9 +241,8 @@ export function AdminLeaderboardScreen({
     return () => clearInterval(timer);
   }, [adminPin, streamConnected, fetchSnapshot]);
 
-  async function handleToggleCloseVoting() {
+  async function handleSetVotingActive(shouldBeActive: boolean) {
     if (!adminPin || !snapshot || togglingVoting) return;
-    const nextClosed = !snapshot.votingClosed;
     setTogglingVoting(true);
 
     try {
@@ -237,19 +252,66 @@ export function AdminLeaderboardScreen({
           'Content-Type': 'application/json',
           'x-admin-pin': adminPin,
         },
-        body: JSON.stringify({ votingClosed: nextClosed }),
+        body: JSON.stringify({
+          votingClosed: !shouldBeActive,
+          clearBlockingSchedule: shouldBeActive,
+        }),
       });
+      if (res.status === 401) {
+        handleLockAdmin();
+        return;
+      }
       if (!res.ok) {
         throw new Error('Unable to update voting state.');
       }
       const data = (await res.json()) as AdminSnapshot;
       setSnapshot(data);
+      setStartInput(toDatetimeLocalValue(data.votingStartAt));
+      setEndInput(toDatetimeLocalValue(data.votingEndAt));
       onVotingStatusChanged?.(toVotingStatus(data));
-      showToast(data.votingClosed ? 'Voting is now closed' : 'Voting is now open');
+      showToast(
+        shouldBeActive
+          ? 'Voting started — votes stay saved even after locking admin'
+          : 'Voting stopped — new votes are paused',
+      );
     } catch {
       showToast('Failed to update voting status');
     } finally {
       setTogglingVoting(false);
+    }
+  }
+
+  async function handleDeleteIndividualVote(employeeId: string) {
+    if (!adminPin || deletingVoteId) return;
+    setDeletingVoteId(employeeId);
+
+    try {
+      const res = await fetch(`/api/admin/votes/${encodeURIComponent(employeeId)}`, {
+        method: 'DELETE',
+        headers: {
+          'x-admin-pin': adminPin,
+        },
+      });
+      if (res.status === 401) {
+        handleLockAdmin();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Could not delete vote');
+        return;
+      }
+      if (data.snapshot) {
+        const nextSnap = data.snapshot as AdminSnapshot;
+        setSnapshot(nextSnap);
+        onVotingStatusChanged?.(toVotingStatus(nextSnap));
+      }
+      setConfirmDeleteVoteId(null);
+      showToast(`Deleted vote for ${employeeId}`);
+    } catch {
+      showToast('Network error while deleting vote');
+    } finally {
+      setDeletingVoteId(null);
     }
   }
 
@@ -532,6 +594,17 @@ export function AdminLeaderboardScreen({
     return true;
   });
 
+  const normalizedVoterQuery = voterSearchQuery.trim().toLowerCase();
+  const displayedVoters = snapshot.voters.filter((voter) => {
+    if (!normalizedVoterQuery) return true;
+    const cleanNumQuery = normalizedVoterQuery.replace('#', '');
+    return (
+      voter.employeeId.toLowerCase().includes(normalizedVoterQuery) ||
+      voter.name.toLowerCase().includes(normalizedVoterQuery) ||
+      String(voter.posterNumber).includes(cleanNumQuery)
+    );
+  });
+
   const participationPercent =
     snapshot.estimatedEmployees > 0
       ? Math.min(100, Number(((snapshot.uniqueVoters / snapshot.estimatedEmployees) * 100).toFixed(1)))
@@ -600,10 +673,7 @@ export function AdminLeaderboardScreen({
 
           <button
             type="button"
-            onClick={() => {
-              setAdminPin(null);
-              setSnapshot(null);
-            }}
+            onClick={handleLockAdmin}
             className="inline-flex items-center justify-center gap-1.5 h-[44px] px-3.5 rounded-xl bg-white hover:bg-[#EFEFF4] text-[#6E6E73] hover:text-[#1D1D1F] text-[13px] font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-4 h-4" />
@@ -612,7 +682,7 @@ export function AdminLeaderboardScreen({
         </div>
       </div>
 
-      {/* Close Voting Toggle + Summary Metrics Row */}
+      {/* Voting Control + Summary Metrics Row */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
         {/* Total Votes Cast */}
         <div className="bg-white rounded-2xl p-5 shadow-[0_2px_16px_rgba(0,0,0,0.04)] flex flex-col justify-between">
@@ -646,36 +716,56 @@ export function AdminLeaderboardScreen({
           </div>
         </div>
 
-        {/* Close Voting Toggle Card */}
-        <div className="bg-white rounded-2xl p-5 shadow-[0_2px_16px_rgba(0,0,0,0.04)] flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <span className="block text-[14px] font-display font-semibold text-[#1D1D1F]">
-              Close voting
-            </span>
-            <span className="block text-[13px] text-[#6E6E73] mt-0.5">
-              {snapshot.votingClosed
-                ? 'New votes are blocked'
-                : 'Employees can submit votes'}
-            </span>
+        {/* Start / Stop Voting Control Card */}
+        <div className="bg-white rounded-2xl p-5 shadow-[0_2px_16px_rgba(0,0,0,0.04)] flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <span className="block text-[14px] font-display font-semibold text-[#1D1D1F]">
+                {snapshot.canVote ? 'Voting Active' : 'Voting Stopped'}
+              </span>
+              <span className="block text-[12px] leading-[17px] text-[#6E6E73] mt-0.5">
+                {snapshot.canVote
+                  ? 'All submitted votes stay saved even after you lock admin.'
+                  : snapshot.windowState === 'ended'
+                    ? 'Scheduled window ended. Start again to reopen.'
+                    : snapshot.windowState === 'not-started'
+                      ? 'Scheduled for later. Start now to open early.'
+                      : 'New votes are blocked until you start voting.'}
+              </span>
+            </div>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={snapshot.votingClosed}
-            aria-label="Close voting"
-            disabled={togglingVoting}
-            onClick={handleToggleCloseVoting}
-            className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071E3] focus-visible:ring-offset-2 disabled:opacity-50 ${
-              snapshot.votingClosed ? 'bg-[#0071E3]' : 'bg-[#D1D1D6]'
-            }`}
-          >
-            <span
-              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                snapshot.votingClosed ? 'translate-x-7' : 'translate-x-1'
-              }`}
-            />
-          </button>
+          <div className="flex items-center gap-2">
+            {snapshot.canVote ? (
+              <button
+                type="button"
+                disabled={togglingVoting}
+                onClick={() => handleSetVotingActive(false)}
+                className="w-full h-[40px] px-4 rounded-xl bg-[#F5F5F7] hover:bg-[#FFDAD6]/70 text-[#1D1D1F] hover:text-[#93000A] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {togglingVoting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                )}
+                <span>Stop Voting</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={togglingVoting}
+                onClick={() => handleSetVotingActive(true)}
+                className="w-full h-[40px] px-4 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {togglingVoting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                )}
+                <span>Start Voting</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1057,7 +1147,122 @@ export function AdminLeaderboardScreen({
         </div>
       </section>
 
-      {/* Admin Data Management — Delete All Data */}
+      {/* Individual Votes Management — Delete Single Vote */}
+      <section aria-labelledby="individual-votes-heading" className="mt-9">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 px-1">
+          <div>
+            <h2
+              id="individual-votes-heading"
+              className="font-display font-semibold text-[20px] text-[#1D1D1F]"
+            >
+              Individual Votes ({snapshot.voters.length.toLocaleString()})
+            </h2>
+            <p className="text-[13px] text-[#6E6E73]">
+              Remove an individual trial or duplicate ballot so that employee can vote again
+            </p>
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#86868B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              placeholder="Search ID, name, or #"
+              value={voterSearchQuery}
+              onChange={(e) => setVoterSearchQuery(e.target.value)}
+              className="h-9 w-56 bg-white rounded-xl pl-9 pr-3 text-[13px] text-[#1D1D1F] placeholder:text-[#86868B] shadow-xs outline-none focus:ring-2 focus:ring-[#0071E3]"
+            />
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow-[0_4px_20px_rgba(0,0,0,0.04)] overflow-hidden">
+          <div className="overflow-x-auto max-h-[440px] overflow-y-auto">
+            <table className="w-full text-left border-collapse">
+              <thead className="sticky top-0 bg-[#F9F9FB] border-b border-black/[0.06] z-10">
+                <tr className="text-[12px] font-semibold text-[#6E6E73]">
+                  <th className="py-3.5 pl-5 pr-3">Employee ID</th>
+                  <th className="py-3.5 px-3">Full Name</th>
+                  <th className="py-3.5 px-3 text-right">Poster</th>
+                  <th className="py-3.5 px-3">Submitted</th>
+                  <th className="py-3.5 pl-3 pr-5 text-right w-40">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-black/[0.05] text-[14px]">
+                {displayedVoters.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-[#6E6E73]">
+                      {snapshot.voters.length === 0
+                        ? 'No votes have been recorded yet.'
+                        : 'No submitted votes match your search.'}
+                    </td>
+                  </tr>
+                ) : (
+                  displayedVoters.map((voter) => {
+                    const isConfirming = confirmDeleteVoteId === voter.employeeId;
+                    const isDeleting = deletingVoteId === voter.employeeId;
+                    return (
+                      <tr
+                        key={voter.employeeId}
+                        className="hover:bg-[#F5F5F7]/70 transition-colors"
+                      >
+                        <td className="py-3 pl-5 pr-3 font-mono text-[13px] font-semibold text-[#1D1D1F] whitespace-nowrap">
+                          {voter.employeeId}
+                        </td>
+                        <td className="py-3 px-3 font-medium text-[#1D1D1F]">
+                          {voter.name}
+                        </td>
+                        <td className="py-3 px-3 text-right font-display font-semibold text-[15px] text-[#0071E3] tabular-nums whitespace-nowrap">
+                          #{voter.posterNumber}
+                        </td>
+                        <td className="py-3 px-3 text-[13px] text-[#6E6E73] tabular-nums whitespace-nowrap">
+                          {formatReadableDateTime(voter.timestamp)}
+                        </td>
+                        <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                          {isConfirming ? (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={() => setConfirmDeleteVoteId(null)}
+                                className="h-8 px-2.5 rounded-lg bg-[#F5F5F7] hover:bg-[#E8E8ED] text-[#1D1D1F] text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={() => handleDeleteIndividualVote(voter.employeeId)}
+                                className="h-8 px-2.5 rounded-lg bg-[#BA1A1A] hover:bg-[#93000A] text-white text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                {isDeleting ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <span>Confirm</span>
+                                )}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={Boolean(deletingVoteId)}
+                              onClick={() => setConfirmDeleteVoteId(voter.employeeId)}
+                              className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#FFDAD6]/55 hover:bg-[#FFDAD6] text-[#93000A] text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* Admin Data Management — Delete All Data & Restart Voting */}
       <section
         aria-labelledby="data-management-heading"
         className="mt-9 bg-white rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(0,0,0,0.04)] border border-[#BA1A1A]/15 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
@@ -1067,11 +1272,11 @@ export function AdminLeaderboardScreen({
             id="data-management-heading"
             className="font-display font-semibold text-[17px] text-[#1D1D1F]"
           >
-            Reset &amp; Delete All Data
+            Reset &amp; Restart Complete Voting
           </h2>
           <p className="text-[13px] text-[#6E6E73] mt-0.5">
-            Permanently erase all {snapshot.totalVotes.toLocaleString()} recorded votes and start
-            fresh when needed. Export CSV first if you need a backup.
+            Permanently erase all {snapshot.totalVotes.toLocaleString()} recorded votes to restart
+            after a trial run. Export CSV first if you need a backup.
           </p>
         </div>
 
